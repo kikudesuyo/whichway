@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/kikudesuyo/whichway/api/app/service"
 )
@@ -49,6 +50,12 @@ func HandleRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if err := validateParams(params); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(ErrorResp{Error: err.Error()})
+		return
+	}
+
 	uniqueRoutes, err := service.Search(params.From, params.To, params.PreferredLines, params.ViaPatterns)
 	if err != nil {
 		fmt.Println("検索エラー:", err)
@@ -58,4 +65,27 @@ func HandleRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_ = json.NewEncoder(w).Encode(RouteResp{Routes: uniqueRoutes})
+}
+
+// 経由パターン 1 つにつき検索先へ 1 回アクセスするため、件数を制限する。
+const (
+	maxViaPatterns    = 5
+	maxPreferredLines = 10
+	maxNameRunes      = 50
+)
+
+func validateParams(p RouteSearchParams) error {
+	if len(p.ViaPatterns) > maxViaPatterns {
+		return fmt.Errorf("経由駅は%d件まで指定できます", maxViaPatterns)
+	}
+	if len(p.PreferredLines) > maxPreferredLines {
+		return fmt.Errorf("優先路線は%d件まで指定できます", maxPreferredLines)
+	}
+	values := append([]string{p.From, p.To}, p.ViaPatterns...)
+	for _, v := range append(values, p.PreferredLines...) {
+		if utf8.RuneCountInString(v) > maxNameRunes {
+			return fmt.Errorf("駅名・路線名は%d文字以内で指定してください", maxNameRunes)
+		}
+	}
+	return nil
 }
