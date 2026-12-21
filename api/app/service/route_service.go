@@ -19,6 +19,8 @@ func Search(fromStation, toStation string, preferredLines []string, viaPatterns 
 	}
 
 	var allScoredRoutes []ScoredRoute
+	var fetchErr error
+	succeeded := false
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 
@@ -35,10 +37,14 @@ func Search(fromStation, toStation string, preferredLines []string, viaPatterns 
 			routes, err := external.FetchRoutes(fromStation, toStation, vias)
 			if err != nil {
 				fmt.Printf("[%d/%d] %s -> 取得失敗: %v\n", i+1, len(viaPatterns), patternName, err)
+				mu.Lock()
+				fetchErr = err
+				mu.Unlock()
 				return
 			}
 
 			mu.Lock()
+			succeeded = true
 			for _, route := range routes {
 				score := CalculateScore(route, preferredLines)
 				allScoredRoutes = append(allScoredRoutes, ScoredRoute{
@@ -52,11 +58,16 @@ func Search(fromStation, toStation string, preferredLines []string, viaPatterns 
 	}
 	wg.Wait()
 
+	// すべて失敗した場合は「ルートなし」ではなくエラーにする。
+	if !succeeded {
+		return nil, fmt.Errorf("ルートを取得できませんでした: %w", fetchErr)
+	}
+
 	sort.SliceStable(allScoredRoutes, func(i, j int) bool {
 		if allScoredRoutes[i].Score == allScoredRoutes[j].Score {
 			timeI := ParseDurationToMinutes(allScoredRoutes[i].Route.SummaryInfo.TotalTime)
 			timeJ := ParseDurationToMinutes(allScoredRoutes[j].Route.SummaryInfo.TotalTime)
-			return timeI > timeJ
+			return timeI < timeJ
 		}
 		return allScoredRoutes[i].Score > allScoredRoutes[j].Score
 	})

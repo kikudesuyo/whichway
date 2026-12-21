@@ -24,6 +24,9 @@ func NewMux() http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/routes", HandleRoutes)
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
 
 	return mux
 }

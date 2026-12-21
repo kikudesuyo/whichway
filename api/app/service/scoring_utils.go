@@ -9,10 +9,19 @@ import (
 	"github.com/kikudesuyo/whichway/api/app/external"
 )
 
+var (
+	hourRegexp = regexp.MustCompile(`(\d+)時間`)
+	minRegexp  = regexp.MustCompile(`(\d+)分`)
+	jst        = time.FixedZone("JST", 9*60*60)
+)
+
+// pastGrace より前の時刻は翌日の到着とみなす。
+const pastGrace = 5 * time.Minute
+
 func CalculateScore(route external.TransitResp, preferredLines []string) int {
 	score := 0
 
-	minutesFromNow := getAbsoluteMinutesFromNow(route.SummaryInfo.ArrivalTime)
+	minutesFromNow := minutesUntil(route.SummaryInfo.ArrivalTime, time.Now())
 	score -= minutesFromNow * 10
 
 	price := parsePrice(route.SummaryInfo.TotalPrice)
@@ -37,14 +46,12 @@ func CalculateScore(route external.TransitResp, preferredLines []string) int {
 
 func ParseDurationToMinutes(durationStr string) int {
 	totalMinutes := 0
-	hourRe := regexp.MustCompile(`(\d+)時間`)
-	hourMatches := hourRe.FindStringSubmatch(durationStr)
+	hourMatches := hourRegexp.FindStringSubmatch(durationStr)
 	if len(hourMatches) > 1 {
 		hours, _ := strconv.Atoi(hourMatches[1])
 		totalMinutes += hours * 60
 	}
-	minRe := regexp.MustCompile(`(\d+)分`)
-	minMatches := minRe.FindStringSubmatch(durationStr)
+	minMatches := minRegexp.FindStringSubmatch(durationStr)
 	if len(minMatches) > 1 {
 		mins, _ := strconv.Atoi(minMatches[1])
 		totalMinutes += mins
@@ -58,25 +65,22 @@ func parsePrice(priceStr string) int {
 	return price
 }
 
-func getAbsoluteMinutesFromNow(timeStr string) int {
-	jst, _ := time.LoadLocation("Asia/Tokyo")
-	now := time.Now().In(jst)
+// minutesUntil は now から見て "HH:MM" まで何分かを返す。
+func minutesUntil(timeStr string, now time.Time) int {
 	parts := strings.Split(timeStr, ":")
 	if len(parts) != 2 {
 		return 0
 	}
-	h, _ := strconv.Atoi(parts[0])
-	m, _ := strconv.Atoi(parts[1])
-
-	target := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, now.Location())
-
-	if target.Before(now) && now.Hour() >= 20 && h <= 4 {
-		target = target.Add(24 * time.Hour)
-	}
-
-	diff := target.Sub(now)
-	if diff < 0 {
+	h, errH := strconv.Atoi(parts[0])
+	m, errM := strconv.Atoi(parts[1])
+	if errH != nil || errM != nil {
 		return 0
 	}
-	return int(diff.Minutes())
+
+	now = now.In(jst)
+	target := time.Date(now.Year(), now.Month(), now.Day(), h, m, 0, 0, jst)
+	if target.Before(now.Add(-pastGrace)) {
+		target = target.Add(24 * time.Hour)
+	}
+	return max(0, int(target.Sub(now).Minutes()))
 }

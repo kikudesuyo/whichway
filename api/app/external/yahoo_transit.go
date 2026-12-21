@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -29,6 +30,13 @@ func FetchRoutes(from string, to string, vias []string) ([]TransitResp, error) {
 	return parseRoutes(jsonData)
 }
 
+var (
+	httpClient     = &http.Client{Timeout: 15 * time.Second}
+	nextDataRegexp = regexp.MustCompile(`(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
+	// 時刻は日本時間で扱う。実行環境にタイムゾーン情報が無くても動くように固定する。
+	jst = time.FixedZone("JST", 9*60*60)
+)
+
 func fetchRoutesHTML(from string, to string, vias []string) (string, error) {
 	baseURL, err := url.Parse("https://transit.yahoo.co.jp/search/result")
 	if err != nil {
@@ -43,7 +51,6 @@ func fetchRoutesHTML(from string, to string, vias []string) (string, error) {
 		q.Add("via", via)
 	}
 
-	jst, _ := time.LoadLocation("Asia/Tokyo")
 	now := time.Now().In(jst)
 	q.Set("y", fmt.Sprintf("%04d", now.Year()))
 	q.Set("m", fmt.Sprintf("%02d", int(now.Month())))
@@ -76,8 +83,7 @@ func fetchRoutesHTML(from string, to string, vias []string) (string, error) {
 	req.Header.Set("accept-language", "en-US,en;q=0.9,ja;q=0.8")
 	req.Header.Set("user-agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("通信エラー: %w", err)
 	}
@@ -85,7 +91,11 @@ func fetchRoutesHTML(from string, to string, vias []string) (string, error) {
 		_ = resp.Body.Close()
 	}()
 
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("検索先がエラーを返しました: %s", resp.Status)
+	}
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
 		return "", fmt.Errorf("レスポンス読み込みエラー: %w", err)
 	}
@@ -94,8 +104,7 @@ func fetchRoutesHTML(from string, to string, vias []string) (string, error) {
 }
 
 func extractJSONData(html string) (string, error) {
-	re := regexp.MustCompile(`<script id="__NEXT_DATA__" type="application/json">(.*?)</script>`)
-	matches := re.FindStringSubmatch(html)
+	matches := nextDataRegexp.FindStringSubmatch(html)
 	if len(matches) > 1 {
 		return matches[1], nil
 	}
@@ -114,7 +123,7 @@ func parseRoutes(jsonData string) ([]TransitResp, error) {
 	for i := range features {
 		var filteredEdges []EdgeInfo
 		for _, edge := range features[i].EdgeInfoList {
-			if edge.State == 2 || regexp.MustCompile(`乗換不要`).MatchString(edge.PointName) {
+			if edge.State == 2 || strings.Contains(edge.PointName, "乗換不要") {
 				continue
 			}
 			filteredEdges = append(filteredEdges, edge)

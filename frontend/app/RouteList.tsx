@@ -23,6 +23,7 @@ export default async function RouteList({ from, to, preferredLines, viaPatterns 
     viaPatternValues.forEach((value) => params.append('via_patterns', value));
     const res = await fetch(`${process.env.API_BASE_URL}/api/routes?${params.toString()}`, {
       cache: 'no-store',
+      signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) throw new Error('ルートの取得に失敗しました');
     const data: ApiResponse = await res.json();
