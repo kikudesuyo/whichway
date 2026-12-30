@@ -1,43 +1,36 @@
 name: Deploy API
 
+# main の変更を Cloud Run へ自動デプロイする (鍵は使わず WIF で認証)。
 on:
   push:
     branches: [main]
-    paths:
-      - "api/**"
-      - ".github/workflows/deploy-api.yml"
+    paths: ["api/**", ".github/workflows/deploy-api.yml"]
   workflow_dispatch:
+
+concurrency:
+  group: deploy-api
+  cancel-in-progress: false
 
 permissions:
   contents: read
-
-concurrency:
-  group: production-deploy-api
-  cancel-in-progress: false
+  id-token: write
 
 jobs:
-  api:
-    name: Deploy API
+  deploy:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
-    permissions:
-      contents: read
-      id-token: write
-    defaults:
-      run:
-        working-directory: api
+    env:
+      IMAGE: asia-northeast1-docker.pkg.dev/whichway-494614/cloud-run-source-deploy/whichway-api:${{ github.sha }}
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v3
+      - uses: actions/checkout@v7
+      - uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: projects/822728042696/locations/global/workloadIdentityPools/github-actions/providers/whichway
           service_account: github-actions-deployer@whichway-494614.iam.gserviceaccount.com
-
-      - name: Set up gcloud
-        uses: google-github-actions/setup-gcloud@v3
-
-      - name: Deploy to Google Cloud Functions
-        run: make deploy
+      - uses: google-github-actions/setup-gcloud@v3
+      - run: gcloud auth configure-docker asia-northeast1-docker.pkg.dev --quiet
+      - run: docker build -t "$IMAGE" ./api
+      - run: docker push "$IMAGE"
+      # 環境変数・シークレット・ボリュームは、稼働中のサービスの設定を引き継ぐ
+      - run: gcloud run deploy whichway-api --image "$IMAGE" --project whichway-494614 --region asia-northeast1 --allow-unauthenticated
