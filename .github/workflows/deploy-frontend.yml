@@ -16,31 +16,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  config:
-    name: Check frontend deployment configuration
-    runs-on: ubuntu-latest
-    environment: production
-    outputs:
-      enabled: ${{ steps.config.outputs.enabled }}
-    steps:
-      - id: config
-        name: Check Cloudflare token
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: |
-          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "CLOUDFLARE_API_TOKEN is not configured; skipping frontend deployment."
-          fi
-
   frontend:
     name: Deploy frontend
-    needs: config
-    if: needs.config.outputs.enabled == 'true'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
+    permissions:
+      contents: read
+      id-token: write
     defaults:
       run:
         working-directory: frontend
@@ -58,8 +41,20 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: projects/822728042696/locations/global/workloadIdentityPools/github-actions/providers/whichway
+          service_account: frontend-deployer@whichway-494614.iam.gserviceaccount.com
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v3
+
       - name: Deploy to Cloudflare Workers
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: npm run deploy
+        run: |
+          # トークンは Secret Manager から取得し、ログに出ないようマスクする
+          token="$(gcloud secrets versions access latest --secret=CLOUDFLARE_API_TOKEN --project=whichway-494614)"
+          echo "::add-mask::$token"
+          CLOUDFLARE_API_TOKEN="$token" npm run deploy
