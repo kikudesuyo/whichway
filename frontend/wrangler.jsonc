@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "whichway",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-30",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "binding": "ASSETS", "directory": ".open-next/assets" },
+  "vars": { "API_BASE_URL": "https://whichway-o25i37ce3q-an.a.run.app" }
+}
