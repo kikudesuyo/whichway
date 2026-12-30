@@ -1,4 +1,4 @@
-.PHONY: init build dev lint
+.PHONY: init build dev lint gcloud-login
 
 GO111MODULE=on
 PROJECT=whichway-494614
@@ -10,7 +10,6 @@ build:
 	go build -o ./bin/ ./cmd/httpserver/main.go
 
 dev:
-	FUNCTION_TARGET=RunHTTPServer \
 	go run ./cmd/httpserver/main.go
 
 lint:
@@ -19,19 +18,3 @@ lint:
 
 gcloud-login:
 	gcloud auth application-default set-quota-project ${PROJECT}
-
-# 本番環境 Cloud へデプロイ
-deploy:
-	make __deploy project=${PROJECT}
-
-__deploy:
-	gcloud functions deploy whichway \
-	  --gen2 \
-	  --project ${project} \
-	  --region asia-northeast1 \
-	  --runtime go127 \
-	  --source ./ \
-	  --entry-point RunHTTPServer \
-	  --trigger-http \
-	  --timeout=540s \
-	  --allow-unauthenticated
